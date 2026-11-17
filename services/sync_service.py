@@ -32,7 +32,7 @@ def sync_stock_data(codes):
             print("已经全量更新完数据库已经不用再更新了")
             continue
         try:
-            df=ak.stock_zh_a_daily(symbol=code,start_date=start_date_str,end_date=today_date) 
+            df=ak.stock_zh_a_daily(symbol=code,start_date=start_date_str,end_date=today_date,adjust="qfq")
             if df.empty:
                 print("没有新数据")
                 continue

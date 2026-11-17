@@ -30,3 +30,31 @@
 1. 克隆项目并安装依赖环境：
    ```bash
    pip install -r requirements.txt
+   
+   # 📈 A股数据智能 Agent
+
+一个基于 Flask + SQLAlchemy + 大语言模型（Function Calling）构建的 A 股数据查询与同步智能体。
+
+## 🚀 项目架构
+
+本项目采用标准的企业级三层架构，实现了前后端解耦与大模型工具调用：
+
+- **Web API 层 (`app.py` / `routes/`)**: 基于 Flask 提供 RESTful 接口。包含参数正则校验、全局异常拦截（404/500），并解决 Flask 3.x 下的中文 JSON 乱码问题。
+- **业务逻辑层 (`services/`)**: 负责数据查询与增量同步。包含 `akshare` 数据拉取、pandas 数据清洗、以及防雪崩的限流保护。
+- **数据访问层 (`db.py`)**: 基于 SQLAlchemy，使用 `scoped_session` 保证多线程安全，底层连接池自动回收。
+- **Agent 智能大脑 (`agent.py`)**: 基于智谱 GLM 模型，通过定义 JSON Schema（Tools），让大模型自主决定何时调用查数据或同步数据的接口。包含 429 限流重试容灾机制。
+
+## 📂 目录结构
+
+```text
+├── app.py                 # 应用入口与工厂（创建 app、注册蓝图、全局异常拦截）
+├── agent.py               # Agent 核心大脑循环（大模型交互、工具解析）
+├── config.py              # 敏感配置（已被 .gitignore 屏蔽，需自行创建）
+├── db.py                  # SQLAlchemy 引擎与线程安全 Session
+├── database_v2.db         # SQLite 数据库文件（存放日线行情）
+├── routes/
+│   └── stock.py           # 股票相关路由（/prices 查价格，/sync 触发同步）
+├── services/
+│   ├── stock_service.py   # 查数据业务逻辑
+│   └── sync_service.py    # 拉取与更新数据业务逻辑
+└── requirements.txt       # 项目依赖
