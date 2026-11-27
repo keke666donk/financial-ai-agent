@@ -1,60 +1,40 @@
-# A股行情自动化 ETL 数据管道
-基于 Python、Pandas 与 SQLite 构建的本地化行情数据管道，旨在为量化分析提供高可用、防重复的干净数据源。
-## 技术栈
-- **语言**：Python
-- **数据处理**：Pandas, NumPy
-- **数据库**：SQLite3
-- **数据源**：AKShare (腾讯/东财接口)
-## 核心功能与工程实践
-1. **数据源选型与多源容灾**：
-   最初计划使用 Tushare，但调研发现其前复权等核心接口需要付费积分，故果断转向完全免费且支持前复权的 AKShare。在初期使用东方财富接口时，遭遇了严重的 IP 封禁（`Connection aborted`）。排查期间，曾尝试切换至手机热点网络以绕过限制，但依然被目标网站的风控机制拦截。最终，通过分析报错日志，将底层数据源平滑切换至更稳定的腾讯财经接口，并在循环中引入了 `time.sleep(random.uniform(2, 4))` 随机休眠机制，不仅彻底解决了封禁问题，还保证了管道的长期高可用性。
-2. **数据清洗与格式对齐 (Transform)**：
-   对源数据进行了严格的清洗逻辑。首先，过滤掉成交量为 0 的停牌脏数据，防止干扰后续的计算；其次，处理复杂的时间格式，将 datetime 对象统一转换为标准的 8 位纯数字字符串（如 `20260901`）；最后，利用代码切片动态生成交易所后缀（如将 `sz000001` 转换为 `000001.SZ`），完美对齐了标准量化数据库的表结构。
-3. **增量更新机制 (防重复)**：
-   彻底摒弃了全量覆盖的低效做法。每次运行前，通过 SQL 语句 `SELECT MAX(trade_date)` 动态查询数据库中该股票的最新日期，并结合 `datetime.timedelta` 计算增量区间。实现了“有则更新，无则跳过”的逻辑，从根源上杜绝了 `append` 写入导致的冗余数据问题。
-4. **安全批量入库 (Load)**：
-   采用 Pandas 的 `to_sql` 方法进行批量入库，大幅提升了海量数据的写入效率。同时结合 `try-except` 容错机制，确保单只股票拉取失败不会导致整个管道崩溃，增强了程序的鲁棒性。
-   ## 数据结构 (Table Schema)
-数据持久化保存在 SQLite 数据库文件 `quant.db` 中，核心表名为 `daily_price`。表结构设计如下：
-| 字段名 (Column) | 数据类型 (Type) | 说明 (Description) |
-| :--- | :--- | :--- |
-| `ts_code` | TEXT | 股票代码（带交易所后缀，如 000001.SZ） |
-| `trade_date` | TEXT | 交易日期（格式为 YYYYMMDD，如 20260901） |
-| `open` | REAL | 开盘价 |
-| `high` | REAL | 最高价 |
-| `low` | REAL | 最低价 |
-| `close` | REAL | 收盘价（前复权） |
-| `vol` | REAL | 成交量 |
-*(注：使用了 SQLite3 数据库，支持无缝迁移至 PostgreSQL 等生产级数据库。)*
-## 如何运行本项目
-1. 克隆项目并安装依赖环境：
-   ```bash
-   pip install -r requirements.txt
-   
-   # 📈 A股数据智能 Agent
+# 📈 金融数据智能投研 Agent (Financial AI Agent)
 
-一个基于 Flask + SQLAlchemy + 大语言模型（Function Calling）构建的 A 股数据查询与同步智能体。
+一个基于 **Flask + SQLAlchemy + LangGraph + 大语言模型 (LLM)** 构建的企业级金融数据查询与智能分析智能体。本项目采用分层架构设计，实现了从结构化数据查询、非结构化文本 RAG 检索，到多步任务规划与安全拦截的完整闭环。
 
-## 🚀 项目架构
+## 🚀 核心特性
 
-本项目采用标准的企业级三层架构，实现了前后端解耦与大模型工具调用：
+- **Agent 智能编排 (LangGraph)**：摒弃传统的线性脚本，采用状态机（State Graph）架构，支持大模型多步任务推理、上下文多轮对话记忆。
+- **RAG 检索增强 (Chroma DB)**：将长篇公告/新闻文本切片并向量化（Embedding），通过相似度检索喂给大模型，彻底解决大模型在垂直领域的“幻觉”问题。
+- **安全合规拦截 (Human-in-the-loop)**：利用 LangGraph 的 `interrupt_before` 机制，在 Agent 调用敏感外部工具前强制挂起，必须经由人工终端输入 `y` 审批后才会放行，保障业务安全。
+- **动态时间感知**：通过系统级 Prompt 动态注入真实时间，彻底杜绝大模型在查询时“瞎编历史日期”的通病。
+- **企业级高可用后端**：
+  - 底层使用 SQLAlchemy 连接池，配合 `scoped_session` 保证多线程安全。
+  - 自带 429 限流退避重试机制与全局异常拦截（404/500）。
+  - 严格的正则表达式参数校验，防止非法注入。
 
-- **Web API 层 (`app.py` / `routes/`)**: 基于 Flask 提供 RESTful 接口。包含参数正则校验、全局异常拦截（404/500），并解决 Flask 3.x 下的中文 JSON 乱码问题。
-- **业务逻辑层 (`services/`)**: 负责数据查询与增量同步。包含 `akshare` 数据拉取、pandas 数据清洗、以及防雪崩的限流保护。
-- **数据访问层 (`db.py`)**: 基于 SQLAlchemy，使用 `scoped_session` 保证多线程安全，底层连接池自动回收。
-- **Agent 智能大脑 (`agent.py`)**: 基于智谱 GLM 模型，通过定义 JSON Schema（Tools），让大模型自主决定何时调用查数据或同步数据的接口。包含 429 限流重试容灾机制。
+## 🏗️ 项目架构
+
+本项目采用标准的**三层分离 + 智能体驱动**架构：
+
+- **接口层 (`app.py` / `routes/`)**：基于 Flask 提供 RESTful API，负责参数校验、路由分发与全局错误兜底。
+- **业务层 (`services/`)**：封装核心业务逻辑。`stock_service` 负责数据查询；`sync_service` 负责增量数据拉取、清洗与防封禁限流；`search_service` 负责向量检索。
+- **数据层 (`db.py`)**：基于 SQLAlchemy 管理 SQLite 数据库，统一引擎与连接池。
+- **智能体层 (`agent_graph.py`)**：基于 LangGraph 构建 Agent 核心大脑，负责绑定工具（Tools）、解析意图、执行多步规划与安全拦截。
 
 ## 📂 目录结构
 
 ```text
-├── app.py                 # 应用入口与工厂（创建 app、注册蓝图、全局异常拦截）
-├── agent.py               # Agent 核心大脑循环（大模型交互、工具解析）
-├── config.py              # 敏感配置（已被 .gitignore 屏蔽，需自行创建）
+├── app.py                 # Flask 应用入口（注册蓝图、全局异常拦截）
+├── agent_graph.py         # LangGraph Agent 状态机主控文件
+├── config.py              # 敏感配置（API Key，已被 .gitignore 屏蔽）
 ├── db.py                  # SQLAlchemy 引擎与线程安全 Session
-├── database_v2.db         # SQLite 数据库文件（存放日线行情）
+├── database_v2.db         # SQLite 数据库
+├── chroma_db/             # Chroma 向量数据库持久化目录
 ├── routes/
-│   └── stock.py           # 股票相关路由（/prices 查价格，/sync 触发同步）
+│   └── stock.py           # 股票接口路由（/prices 查数据，/sync 同步数据）
 ├── services/
-│   ├── stock_service.py   # 查数据业务逻辑
-│   └── sync_service.py    # 拉取与更新数据业务逻辑
-└── requirements.txt       # 项目依赖
+│   ├── stock_service.py   # 查库逻辑
+│   └── sync_service.py    # 数据抓取与入库逻辑
+├── requirements.txt       # 依赖清单
+└── scratch/               # 草稿与测试脚本目录
